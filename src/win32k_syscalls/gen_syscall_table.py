@@ -33,6 +33,8 @@ DENYLIST = {
     "NtUserSwitchDesktop", "NtUserHardErrorControl", "NtUserDwmKernelShutdown",
     "NtUserPrepareForLogoff", "NtUserWakeRITForShutdown", "NtUserRemoteDisconnect",
     "NtUserLockWindowStation",
+    # Not available on a machine without mux
+    "NtDxgkDisplayMuxSwitchPrepare", "NtDxgkDisplayMuxSwitchExecute", "NtDxgkDisplayMuxSwitchFinish"
 }
 
 MAX_MEM = 4096  # must match win32k::prog::kMaxMem in syscall_program.hpp
