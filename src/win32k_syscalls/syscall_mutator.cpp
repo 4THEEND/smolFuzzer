@@ -36,7 +36,8 @@ namespace
 
     constexpr std::size_t kTargetCalls = 32;
 
-    static sysmon::ArgPool g_ArgPool; 
+    static sysmon::ArgPool g_ArgPool;
+    std::once_flag g_poolOnce;
     std::atomic<const sysmon::ArgPool *> g_pool{nullptr};
     std::atomic<std::shared_mutex *> g_poolGuard{nullptr};
 
@@ -1052,8 +1053,7 @@ namespace
             Program p;
             prog::Parse(d.data(), d.size(), p); // on damage, keeps the calls before it
 
-            if(!g_pool.load())
-                loadArgPool();
+            std::call_once(g_poolOnce, [this] { loadArgPool(); });
 
             if(!g_pool.load()){
                 DebugPrint<1>("Mutator", "ArgPool is nullptr");

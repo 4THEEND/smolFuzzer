@@ -93,6 +93,16 @@ int main(int argc, char **argv)
         .metavar("N")
         .help("--minimize: stop after N executions and keep the best so far (0 = no limit)");
 
+    program.add_argument("--reuse-snapshot")
+        .default_value(false)
+        .implicit_value(true)
+        .help("--repro/--minimize: load the root snapshot already in the workdir (use a copy of a fuzzing run's workdir)");
+
+    program.add_argument("--canary")
+        .default_value(std::string{})
+        .metavar("FILE")
+        .help("--repro: benign testcase run first and after each crash, to check the VM state");
+
     try
     {
         program.parse_args(argc, argv);
@@ -152,6 +162,8 @@ int main(int argc, char **argv)
             .tries = program.get<unsigned long>("--tries"),
             .matchAux = program.get<bool>("--match-aux"),
             .maxExecs = program.get<unsigned long>("--max-execs"),
+            .reuseSnapshot = program.get<bool>("--reuse-snapshot"),
+            .canary = program.get<std::string>("--canary"),
         };
         return reproPath.empty() ? runMinimize(config, opt) : runRepro(config, opt);
     }
