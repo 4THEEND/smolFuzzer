@@ -74,6 +74,7 @@ add_executable(nyxfuzz
     executor.cpp
     format.cpp
     tools.cpp
+    verifier.cpp
 
     win32k_syscalls/syscall_mutator.cpp
     win32k_syscalls/syscall_format.cpp

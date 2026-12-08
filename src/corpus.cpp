@@ -3,6 +3,16 @@
 #include <fmt/format.h>
 #include <system_error>
 
+namespace
+{
+    void writeCase(const std::filesystem::path &file, std::span<const uint8_t> input, std::string_view aux)
+    {
+        writeFile(file, input);
+        if (!aux.empty())
+            writeFile(file.string() + ".aux", aux);
+    }
+} // namespace
+
 Corpus_t::Corpus_t(std::unique_ptr<Oracle_t> oracle, std::size_t maxInputSize)
     : Oracle_(std::move(oracle)), MaxInputSize_(maxInputSize) {}
 
@@ -11,12 +21,14 @@ void Corpus_t::enablePersistence(const std::filesystem::path &root)
     std::error_code ec;
     const auto corpusDir = root / "corpus";
     const auto crashDir = root / "crashes";
-    std::filesystem::create_directories(corpusDir, ec);
-    std::filesystem::create_directories(crashDir, ec);
-    if (ec)
+    for (const auto &dir : {corpusDir, crashDir, crashDir / "unconfirmed", crashDir / "unverified"})
     {
-        DebugPrint<0>("corpus", "Cannot create output dirs in {}: {}\n", root.string(), ec.message());
-        return;
+        std::filesystem::create_directories(dir, ec);
+        if (ec)
+        {
+            DebugPrint<0>("corpus", "Cannot create {}: {}\n", dir.string(), ec.message());
+            return;
+        }
     }
     CorpusDir_ = corpusDir;
     CrashDir_ = crashDir;
@@ -96,17 +108,106 @@ void Corpus_t::saveObjective(const ExecResult_t &res)
         if (!ObjHashes_.insert(h).second)
             return;
     }
-    const uint64_t n = Objectives_.fetch_add(1, std::memory_order_relaxed);
 
-    DebugPrint<0>("corpus", "[!] {} found by agent {} ({} bytes)\n",
-                  ret_name(res.ret), res.agentId, res.input.size());
+    {
+        std::lock_guard lock(CandMutex_);
+        if (VerifyOn_)
+        {
+            if (Pending_.size() < MaxPending_)
+            {
+                Pending_.push_back({Input_t(res.input.begin(), res.input.end()), res.ret,
+                                    std::string(res.aux), res.agentId, h});
+                CandCv_.notify_one();
+                DebugPrint<0>("corpus", "[?] {} from agent {} ({} bytes), queued for verification\n",
+                              ret_name(res.ret), res.agentId, res.input.size());
+                return;
+            }
+            DebugPrint<0>("corpus", "[!] verification queue full, {} from agent {} saved as unverified\n",
+                          ret_name(res.ret), res.agentId);
+            if (!CrashDir_.empty())
+                writeCase(CrashDir_ / "unverified" / fmt::format("{}_{:016x}_agent{}", ret_name(res.ret), h, res.agentId),
+                          res.input, res.aux);
+            return;
+        }
+    }
+
+    recordObjective(res.input, res.ret, res.aux, h, res.agentId, "");
+}
+
+void Corpus_t::recordObjective(std::span<const uint8_t> input, NyxReturnValue ret, std::string_view aux,
+                               uint64_t h, unsigned int agentId, std::string_view note)
+{
+    const uint64_t n = Objectives_.fetch_add(1, std::memory_order_relaxed);
+    DebugPrint<0>("corpus", "[!] {} found by agent {} ({} bytes){}{}\n",
+                  ret_name(ret), agentId, input.size(), note.empty() ? "" : ", ", note);
+    if (!CrashDir_.empty())
+        writeCase(CrashDir_ / fmt::format("{}_{:04}_{:016x}", ret_name(ret), n, h), input, aux);
+}
+
+void Corpus_t::enableVerification(std::size_t maxPending)
+{
+    std::lock_guard lock(CandMutex_);
+    VerifyOn_ = true;
+    MaxPending_ = maxPending;
+}
+
+void Corpus_t::disableVerification()
+{
+    std::deque<Candidate_t> left;
+    {
+        std::lock_guard lock(CandMutex_);
+        if (!VerifyOn_)
+            return;
+        VerifyOn_ = false;
+        left.swap(Pending_);
+    }
+    if (!left.empty())
+        DebugPrint<0>("corpus", "[!] {} crash(es) not verified, saved to crashes/unverified/\n", left.size());
     if (CrashDir_.empty())
         return;
+    for (const auto &c : left)
+        writeCase(CrashDir_ / "unverified" / fmt::format("{}_{:016x}_agent{}", ret_name(c.ret), c.hash, c.agentId),
+                  c.input, c.aux);
+}
 
-    const auto base = CrashDir_ / fmt::format("{}_{:04}_{:016x}", ret_name(res.ret), n, h);
-    writeFile(base, res.input);
-    if (!res.aux.empty())
-        writeFile(base.string() + ".aux", res.aux);
+std::optional<Corpus_t::Candidate_t> Corpus_t::nextCandidate(std::chrono::milliseconds wait)
+{
+    std::unique_lock lock(CandMutex_);
+    if (!CandCv_.wait_for(lock, wait, [&] { return !Pending_.empty(); }))
+        return std::nullopt;
+    Candidate_t c = std::move(Pending_.front());
+    Pending_.pop_front();
+    return c;
+}
+
+void Corpus_t::reportCandidate(const Candidate_t &c, unsigned long hits, unsigned long tries)
+{
+    if (hits != 0)
+    {
+        recordObjective(c.input, c.ret, c.aux, c.hash, c.agentId,
+                        fmt::format("confirmed by the verifier {}/{}", hits, tries));
+        return;
+    }
+
+    Unconfirmed_.fetch_add(1, std::memory_order_relaxed);
+    if (c.agentId < kMaxAgents)
+        UnconfirmedBy_[c.agentId].fetch_add(1, std::memory_order_relaxed);
+    DebugPrint<0>("corpus", "[-] {} from agent {} NOT reproduced by the verifier (0/{}): agent {} may be in a bad state\n",
+                  ret_name(c.ret), c.agentId, tries, c.agentId);
+    if (!CrashDir_.empty())
+        writeCase(CrashDir_ / "unconfirmed" / fmt::format("{}_{:016x}_agent{}", ret_name(c.ret), c.hash, c.agentId),
+                  c.input, c.aux);
+}
+
+std::size_t Corpus_t::pendingCount() const
+{
+    std::lock_guard lock(CandMutex_);
+    return Pending_.size();
+}
+
+uint32_t Corpus_t::unconfirmedFrom(unsigned int agentId) const
+{
+    return agentId < kMaxAgents ? UnconfirmedBy_[agentId].load(std::memory_order_relaxed) : 0;
 }
 
 std::size_t Corpus_t::size() const
@@ -117,5 +218,6 @@ std::size_t Corpus_t::size() const
 
 Corpus_t::Stats_t Corpus_t::stats() const
 {
-    return {Execs_.load(std::memory_order_relaxed), size(), Objectives_.load(std::memory_order_relaxed)};
+    return {Execs_.load(std::memory_order_relaxed), size(), Objectives_.load(std::memory_order_relaxed),
+            Unconfirmed_.load(std::memory_order_relaxed), pendingCount()};
 }

@@ -103,6 +103,18 @@ int main(int argc, char **argv)
         .metavar("FILE")
         .help("--repro: benign testcase run first and after each crash, to check the VM state");
 
+    program.add_argument("--verify")
+        .default_value(3UL)
+        .scan<'u', unsigned long>()
+        .metavar("N")
+        .help("re-run each crash N times on a separate verifier VM before saving it (0 = save crashes directly)");
+
+    program.add_argument("--cov-interval")
+        .default_value(60UL)
+        .scan<'u', unsigned long>()
+        .metavar("SEC")
+        .help("dump the campaign's coverage to <workdir>/coverage/ every SEC seconds, and at the end (0 = never)");
+
     try
     {
         program.parse_args(argc, argv);
@@ -141,6 +153,9 @@ int main(int argc, char **argv)
         .verbose = program.get<bool>("--verbose"),
         .kAgentPayloadBytes = kAgentPayloadBytes,
         .nyxConf = nyxConf,
+        .verifyTries = program.get<unsigned long>("--verify"),
+        .canary = {},
+        .covInterval = program.get<unsigned long>("--cov-interval"),
     };
 
     // Ability to stop on a Ctrl-C
@@ -166,6 +181,29 @@ int main(int argc, char **argv)
             .canary = program.get<std::string>("--canary"),
         };
         return reproPath.empty() ? runMinimize(config, opt) : runRepro(config, opt);
+    }
+
+    if (const auto path = program.get<std::string>("--canary"); !path.empty())
+    {
+        auto data = readFile(path);
+        if (!data)
+        {
+            std::cerr << "Cannot read canary " << path << '\n';
+            return 1;
+        }
+        if (data->empty() || data->size() > maxInputSize(config))
+        {
+            std::cerr << "Canary " << path << ": " << data->size() << " bytes, it must be 1.."
+                      << maxInputSize(config) << " bytes\n";
+            return 1;
+        }
+        config.canary = std::move(*data);
+    }
+    else
+    {
+        config.canary = MutatorRegistry_t::instance().create(mutator)->emptyInput();
+        if (config.canary.empty())
+            config.canary.push_back(0);
     }
 
     Master_t masterFuzzer(config);

@@ -17,6 +17,11 @@
 #include <fmt/core.h>
 #include <fmt/format.h>
 
+// Inputs, RNG, hashing, files
+using Input_t = std::vector<uint8_t>;
+using InputPtr = std::shared_ptr<const Input_t>;
+using Rng_t = std::mt19937_64;
+
 // Logging
 constexpr int DebugLevel = 1;
 
@@ -43,6 +48,9 @@ struct FuzzerConfig_t
     bool verbose;
     std::size_t kAgentPayloadBytes;
     void *nyxConf;
+    unsigned long verifyTries;
+    Input_t canary;
+    unsigned long covInterval; // seconds between coverage dumps, 0 = no dumps
 };
 
 // nyx_set_afl_input() prepends a u32 length to the payload buffer.
@@ -50,11 +58,6 @@ inline std::size_t maxInputSize(const FuzzerConfig_t &c)
 {
     return c.kAgentPayloadBytes > sizeof(uint32_t) ? c.kAgentPayloadBytes - sizeof(uint32_t) : 0;
 }
-
-// Inputs, RNG, hashing, files
-using Input_t = std::vector<uint8_t>;
-using InputPtr = std::shared_ptr<const Input_t>;
-using Rng_t = std::mt19937_64;
 
 inline std::size_t randBelow(Rng_t &rng, std::size_t n)
 {
@@ -94,6 +97,19 @@ inline bool writeFile(const std::filesystem::path &path, std::span<const uint8_t
 inline bool writeFile(const std::filesystem::path &path, std::string_view text)
 {
     return writeFile(path, std::span(reinterpret_cast<const uint8_t *>(text.data()), text.size()));
+}
+
+// Write to a temporary file then rename it over `path`, so a reader (a script
+// polling the workdir) never sees a half-written file.
+inline bool writeFileAtomic(const std::filesystem::path &path, std::span<const uint8_t> data)
+{
+    auto tmp = path;
+    tmp += ".tmp";
+    if (!writeFile(tmp, data))
+        return false;
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    return !ec;
 }
 
 // Stopping fuzzing

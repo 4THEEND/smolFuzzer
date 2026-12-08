@@ -37,7 +37,7 @@ VirginMap_t::Result VirginMap_t::update(std::span<const uint8_t> bitmap)
                    {
                        Size_ = bitmap.size();
                        Bits_ = std::make_unique<std::atomic<uint8_t>[]>(Size_); // zero-initialized
-                   });
+                       Ready_.store(true, std::memory_order_release); });
 
     const std::size_t n = std::min(Size_, bitmap.size());
     const uint8_t *bm = bitmap.data();
@@ -74,6 +74,21 @@ VirginMap_t::Result VirginMap_t::update(std::span<const uint8_t> bitmap)
     if (!anyHit)
         return Result::NoCoverage;
     return found ? Result::NewBits : Result::Known;
+}
+
+Input_t VirginMap_t::snapshot() const
+{
+    if (!Ready_.load(std::memory_order_acquire))
+        return {};
+    Input_t out(Size_);
+    for (std::size_t i = 0; i < Size_; ++i)
+        out[i] = Bits_[i].load(std::memory_order_relaxed);
+    return out;
+}
+
+std::optional<CoverageSnapshot_t> CoverageOracle_t::coverage() const
+{
+    return CoverageSnapshot_t{Coverage_.snapshot(), CrashCoverage_.snapshot()};
 }
 
 Verdict CoverageOracle_t::evaluate(const ExecResult_t &res)
