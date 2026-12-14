@@ -115,6 +115,11 @@ int main(int argc, char **argv)
         .metavar("SEC")
         .help("dump the campaign's coverage to <workdir>/coverage/ every SEC seconds, and at the end (0 = never)");
 
+    program.add_argument("--no-cpu-pin")
+        .default_value(false)
+        .implicit_value(true)
+        .help("let the VMs migrate between CPUs (on hybrid P/E-core CPUs this makes snapshot restores miss pages)");
+
     try
     {
         program.parse_args(argc, argv);
@@ -156,6 +161,7 @@ int main(int argc, char **argv)
         .verifyTries = program.get<unsigned long>("--verify"),
         .canary = {},
         .covInterval = program.get<unsigned long>("--cov-interval"),
+        .cpuPin = !program.get<bool>("--no-cpu-pin"),
     };
 
     // Ability to stop on a Ctrl-C

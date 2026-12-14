@@ -51,6 +51,7 @@ struct FuzzerConfig_t
     unsigned long verifyTries;
     Input_t canary;
     unsigned long covInterval; // seconds between coverage dumps, 0 = no dumps
+    bool cpuPin = true;        // pin each VM to its own CPU (see executor.cpp)
 };
 
 // nyx_set_afl_input() prepends a u32 length to the payload buffer.
