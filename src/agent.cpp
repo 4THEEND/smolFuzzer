@@ -56,6 +56,7 @@ void Agent_t::run()
         .maxSize = MaxInputSize_,
         .pickOther = [this]
         { return Corpus_->pick(Rng_); },
+        .workdir = Config_.workdir,
     };
 
     for (unsigned long i = 0; !g_stop.load(std::memory_order_relaxed) && (Config_.runs == 0 || i < Config_.runs); ++i)

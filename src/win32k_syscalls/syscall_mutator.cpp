@@ -983,7 +983,7 @@ namespace
     class SyscallMutator_t final : public Mutator_t
     {
     private:
-        void loadArgPool()
+        void loadArgPool(const std::filesystem::path &workdir)
         {
             std::shared_ptr<sysmon::ArgPool> pool{};
             const std::string growthPath = "pool_growth.csv";
@@ -996,10 +996,11 @@ namespace
 
             sysmon::PoolGrowthLog growthLog(growth);
 
-            std::ifstream fileBuffer("/home/ism/Bureau/nyx/windows/fuzz/dump/argpool.bin", std::ios::in | std::ios::binary);
+            const std::filesystem::path poolPath = workdir / "dump" / "argpool.bin";
+            std::ifstream fileBuffer(poolPath, std::ios::in | std::ios::binary);
             if (!fileBuffer)
             {
-                DebugPrint<0>("ArgPool", "Failed to open input argpool\n");
+                DebugPrint<0>("ArgPool", "Failed to open input argpool {}\n", poolPath.string());
                 return;
             }
 
@@ -1053,7 +1054,7 @@ namespace
             Program p;
             prog::Parse(d.data(), d.size(), p); // on damage, keeps the calls before it
 
-            std::call_once(g_poolOnce, [this] { loadArgPool(); });
+            std::call_once(g_poolOnce, [this, &ctx] { loadArgPool(ctx.workdir); });
 
             if(!g_pool.load()){
                 DebugPrint<1>("Mutator", "ArgPool is nullptr");

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -15,6 +16,7 @@ struct MutatorContext_t
     Rng_t &rng;                          // the agent's private RNG
     std::size_t maxSize;                 // max payload size accepted by the VM
     std::function<InputPtr()> pickOther; // another corpus entry (for splicing); may return nullptr
+    std::filesystem::path workdir;       // campaign workdir (the syscall mutator reads <workdir>/dump/argpool.bin)
 };
 
 class Mutator_t
